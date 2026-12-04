@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>MedSafe</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 0; background: #f2f5f9; color: #222; }
+  header { background: #1f3a5f; color: white; padding: 14px 24px; }
+  header h1 { margin: 0; font-size: 22px; }
+  header p { margin: 2px 0 0; font-size: 13px; opacity: 0.8; }
+  nav { background: #e3e9f1; padding: 0 24px; }
+  nav button { border: none; background: none; padding: 12px 18px; font-size: 15px; cursor: pointer; }
+  nav button.active { border-bottom: 3px solid #1f3a5f; font-weight: bold; }
+  main { padding: 20px 24px; max-width: 1100px; margin: auto; }
+  .card { background: white; border-radius: 6px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+  .card h3 { margin-top: 0; font-size: 16px; color: #1f3a5f; }
+  .row { display: flex; gap: 16px; flex-wrap: wrap; }
+  .row > .card { flex: 1; min-width: 300px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e5e5e5; }
+  th { background: #f6f8fb; }
+  select, input { padding: 6px; margin: 4px 8px 4px 0; font-size: 14px; }
+  button.btn { padding: 8px 16px; border: none; border-radius: 4px; color: white; font-size: 14px; cursor: pointer; margin-right: 8px; }
+  .blue { background: #2f6db5; }
+  .green { background: #2e8b57; }
+  #result { margin-top: 12px; padding: 10px 12px; border-radius: 4px; display: none; font-size: 14px; }
+  .ok { background: #dff3e5; border-left: 5px solid #2e8b57; }
+  .warn { background: #fff3cd; border-left: 5px solid #e0a800; }
+  .bad { background: #f9d9d9; border-left: 5px solid #c0392b; }
+  .tag { padding: 2px 8px; border-radius: 10px; font-size: 12px; color: white; }
+  .Contraindicated { background: #c0392b; }
+  .Major { background: #e67e22; }
+  .Moderate { background: #e0a800; }
+  .Minor { background: #7f8c8d; }
+  .empty { color: #888; font-style: italic; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>MedSafe</h1>
+  <p>Central medication safety and medical record system</p>
+</header>
+
+<nav>
+  <button id="tab1" class="active" onclick="showTab(1)">Doctor Portal</button>
+  <button id="tab2" onclick="showTab(2)">Ministry Dashboard</button>
+</nav>
+
+<main>
+
+<!-- Page 1: doctor portal -->
+<div id="page1">
+  <div class="card">
+    <b>Patient:</b> <select id="patient" onchange="loadPatient()"></select>
+    <b>Logged in doctor:</b> <select id="doctor"></select>
+  </div>
+
+  <div id="patientArea"></div>
+
+  <div class="card">
+    <h3>Prescribe a medicine</h3>
+    Medicine: <select id="medication"></select>
+    Dosage: <input id="dosage" value="1 tablet" size="10">
+    Frequency: <input id="frequency" value="Twice daily" size="12">
+    Days: <input id="days" type="number" value="7" style="width:60px"><br>
+    <button class="btn blue" onclick="checkSafety()">Check safety</button>
+    <button class="btn green" onclick="prescribe()">Prescribe</button>
+    <div id="result"></div>
+  </div>
+</div>
+
+<!-- Page 2: ministry dashboard -->
+<div id="page2" style="display:none">
+  <div class="card"><h3>Current drug conflicts across the country</h3><div id="conflicts"></div></div>
+  <div class="card"><h3>Interaction alerts raised during prescribing</h3><div id="alerts"></div></div>
+  <div class="row">
+    <div class="card"><h3>Prescriptions per hospital</h3><div id="hospitals"></div></div>
+    <div class="card"><h3>Audit log (latest 10)</h3><div id="audit"></div></div>
+  </div>
+</div>
+
+</main>
+
+<script>
+// small helper to build a table from a list of rows
+function makeTable(rows) {
+  if (rows.length == 0) return "<p class='empty'>No records</p>";
+  var keys = Object.keys(rows[0]);
+  var html = "<table><tr>";
+  keys.forEach(function (k) { html += "<th>" + k.replace(/_/g, " ") + "</th>"; });
+  html += "</tr>";
+  rows.forEach(function (r) {
+    html += "<tr>";
+    keys.forEach(function (k) {
+      var v = r[k] == null ? "-" : r[k];
+      if (k == "Severity" && ["Contraindicated","Major","Moderate","Minor"].includes(v)) {
+        v = "<span class='tag " + v + "'>" + v + "</span>";
+      }
+      html += "<td>" + v + "</td>";
+    });
+    html += "</tr>";
+  });
+  return html + "</table>";
+}
+
+function showTab(n) {
+  document.getElementById("page1").style.display = n == 1 ? "block" : "none";
+  document.getElementById("page2").style.display = n == 2 ? "block" : "none";
+  document.getElementById("tab1").className = n == 1 ? "active" : "";
+  document.getElementById("tab2").className = n == 2 ? "active" : "";
+  if (n == 2) loadMinistry();
+}
+
+function fillSelect(id, items, valueKey, textFn) {
+  var sel = document.getElementById(id);
+  sel.innerHTML = "";
+  items.forEach(function (i) {
+    sel.innerHTML += "<option value='" + i[valueKey] + "'>" + textFn(i) + "</option>";
+  });
+}
+
+async function loadLists() {
+  var res = await fetch("/api/lists");
+  var data = await res.json();
+  fillSelect("patient", data.patients, "Patient_ID", function (p) { return p.Name; });
+  fillSelect("doctor", data.doctors, "Doctor_ID", function (d) { return d.Name + " (" + d.Specialization + ")"; });
+  fillSelect("medication", data.medications, "Medication_ID", function (m) { return m.Medication_Name; });
+  loadPatient();
+}
+
+async function loadPatient() {
+  var id = document.getElementById("patient").value;
+  var res = await fetch("/api/patient/" + id);
+  var d = await res.json();
+  var p = d.info;
+
+  var html = "<div class='card'><h3>" + p.Name + "</h3>" +
+    "Born: " + p.Date_of_Birth + " | Gender: " + p.Gender + " | Blood group: " + p.Blood_Group +
+    " | Phone: " + p.Phone + "</div>";
+
+  html += "<div class='card'><h3>Current medicines (from all doctors and hospitals)</h3>" + makeTable(d.medicines);
+  if (d.conflicts.length > 0) {
+    html += "<p><b style='color:#c0392b'>Conflicts found in current medicines:</b></p>" + makeTable(d.conflicts);
+  }
+  html += "</div>";
+
+  html += "<div class='row'>" +
+    "<div class='card'><h3>Allergies</h3>" + makeTable(d.allergies) + "</div>" +
+    "<div class='card'><h3>Medical history</h3>" + makeTable(d.history) + "</div>" +
+    "<div class='card'><h3>Procedures</h3>" + makeTable(d.procedures) + "</div></div>";
+
+  document.getElementById("patientArea").innerHTML = html;
+  document.getElementById("result").style.display = "none";
+}
+
+function showResult(cssClass, html) {
+  var box = document.getElementById("result");
+  box.className = cssClass;
+  box.innerHTML = html;
+  box.style.display = "block";
+}
+
+async function checkSafety() {
+  var res = await fetch("/api/check", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      patient_id: document.getElementById("patient").value,
+      medication_id: document.getElementById("medication").value
+    })
+  });
+  var rows = await res.json();
+  if (rows.length == 0) {
+    showResult("ok", "<b>Safe.</b> No allergy or interaction found with the patient's current medicines.");
+    return;
+  }
+  var blocked = rows.some(function (r) { return r.Issue_Type == "ALLERGY" || r.Level == "Contraindicated"; });
+  var html = blocked ? "<b>This medicine would be BLOCKED.</b>" : "<b>Warning.</b> Allowed, but please review:";
+  html += "<ul>";
+  rows.forEach(function (r) { html += "<li>[" + r.Level + "] " + r.Details + "</li>"; });
+  showResult(blocked ? "bad" : "warn", html + "</ul>");
+}
+
+async function prescribe() {
+  var res = await fetch("/api/prescribe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      patient_id: document.getElementById("patient").value,
+      doctor_id: document.getElementById("doctor").value,
+      medication_id: document.getElementById("medication").value,
+      dosage: document.getElementById("dosage").value,
+      frequency: document.getElementById("frequency").value,
+      days: document.getElementById("days").value
+    })
+  });
+  var d = await res.json();
+  if (d.status == "blocked") {
+    showResult("bad", "<b>Prescription rejected by the MedSafe safety check:</b> " + d.message);
+  } else if (d.status == "error") {
+    showResult("bad", "<b>Could not save the prescription:</b> " + d.message);
+  } else if (d.warnings > 0) {
+    showResult("warn", "<b>Prescription saved with " + d.warnings + " interaction warning(s).</b> The alert was recorded for the ministry.");
+    loadPatient2();
+  } else {
+    showResult("ok", "<b>Prescription saved.</b> No interactions found.");
+    loadPatient2();
+  }
+}
+
+// reload patient but keep the result message visible
+async function loadPatient2() {
+  var box = document.getElementById("result");
+  var cls = box.className, txt = box.innerHTML;
+  await loadPatient();
+  showResult(cls, txt);
+}
+
+async function loadMinistry() {
+  var res = await fetch("/api/ministry");
+  var d = await res.json();
+  document.getElementById("conflicts").innerHTML = makeTable(d.conflicts);
+  document.getElementById("alerts").innerHTML = makeTable(d.alerts);
+  document.getElementById("hospitals").innerHTML = makeTable(d.hospitals);
+  document.getElementById("audit").innerHTML = makeTable(d.audit);
+}
+
+loadLists();
+</script>
+</body>
+</html>
